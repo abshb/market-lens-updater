@@ -1,6 +1,6 @@
 import unittest
 from datetime import datetime, timezone
-from snapshot_feed import acquire, normalize, should_fetch, phase
+from snapshot_feed import acquire, load_universe, normalize, should_fetch, phase
 
 class SnapshotTests(unittest.TestCase):
     def setUp(self):
@@ -36,4 +36,10 @@ class SnapshotTests(unittest.TestCase):
         value=normalize(self.item(),self.now,self.sessions)
         self.assertEqual(value['asOf'],'2026-10-14T22:00:00+00:00')
         self.assertAlmostEqual(value['changePercent'],10)
+    def test_universe_includes_v7_2_and_pattern_tickers(self):
+        tickers=load_universe()
+        self.assertGreater(len(tickers),4000)
+        self.assertLessEqual(len(tickers),5000)
+        self.assertIn('AAPL',tickers)
+        self.assertIn('RNG',tickers)
 if __name__=='__main__':unittest.main()

@@ -90,14 +90,25 @@ def provider_request(batch):
                 raise RuntimeError('Massive connection failed; no publication') from None
         time.sleep(2 ** (attempt + 1))
 
+def load_universe(pattern_path='pattern-tickers.json', v7_path='v7_2_universe.json'):
+    pattern_tickers = json.loads(Path(pattern_path).read_text())
+    if not isinstance(pattern_tickers, list) or not pattern_tickers:
+        raise ValueError('Invalid approved universe')
+    combined = set(pattern_tickers)
+    v7_file = Path(v7_path)
+    if v7_file.exists():
+        combined.update((json.loads(v7_file.read_text()).get('exchanges') or {}).keys())
+    tickers = sorted(combined)
+    if not tickers or len(tickers) > 5000 or any(not isinstance(t, str) or not re.fullmatch(r'[A-Za-z0-9.^-]{1,24}', t) for t in tickers):
+        raise ValueError('Invalid approved universe')
+    return tickers
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--output', required=True)
     parser.add_argument('--force', action='store_true')
     args = parser.parse_args()
-    tickers = json.loads(Path('pattern-tickers.json').read_text())
-    if not tickers or len(tickers) != len(set(tickers)) or any(not re.fullmatch(r'[A-Za-z0-9.^-]{1,24}', t) for t in tickers):
-        raise ValueError('Invalid approved universe')
+    tickers = load_universe()
     sessions = calendar_sessions('market-sessions.json')
     now = datetime.now(timezone.utc)
     if not args.force and not should_fetch(now, sessions):
