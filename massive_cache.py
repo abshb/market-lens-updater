@@ -79,14 +79,25 @@ class Provider:
     def day(self,day):
         data=self.get('/v2/aggs/grouped/locale/us/market/stocks/'+day,{'adjusted':'false','include_otc':'false'})
         if data.get('adjusted') is not False: raise ValueError('Grouped prices must be unadjusted')
-        result={}; invalid=[]
-        for bar in data.get('results',[]):
+        result={}; invalid=[]; bad_sym=0; bad_row=0; bad_dt=0
+        raw_results=data.get('results') or []
+        for bar in raw_results:
             ticker=bar.get('T',''); row=[day,bar.get('o'),bar.get('h'),bar.get('l'),bar.get('c'),bar.get('v')]
             timestamp=bar.get('t')
-            try:dated=isinstance(timestamp,(int,float)) and math.isfinite(timestamp) and datetime.fromtimestamp(timestamp/1000,timezone.utc).date().isoformat()==day
-            except (ValueError,OverflowError,OSError):dated=False
-            if isinstance(ticker,str) and TICKER.fullmatch(ticker) and valid(row) and dated: result[ticker]=row
-            else: invalid.append({'ticker':ticker,'date':day,'reason':'Invalid symbol or OHLCV'})
+            try:
+                bar_day=datetime.fromtimestamp(timestamp/1000,timezone.utc).date().isoformat() if isinstance(timestamp,(int,float)) and math.isfinite(timestamp) else None
+                dated=bar_day==day
+            except (ValueError,OverflowError,OSError):
+                bar_day=None; dated=False
+            sym_ok=isinstance(ticker,str) and bool(TICKER.fullmatch(ticker))
+            row_ok=valid(row)
+            if sym_ok and row_ok and dated: result[ticker]=row
+            else:
+                if not sym_ok: bad_sym+=1
+                if not row_ok: bad_row+=1
+                if not dated: bad_dt+=1
+                invalid.append({'ticker':ticker,'date':day,'barDate':bar_day,'reason':'Invalid symbol or OHLCV'})
+        print(json.dumps({'dayCheck':day,'status':data.get('status'),'resultsCount':data.get('resultsCount'),'rawLen':len(raw_results),'validLen':len(result),'invalidLen':len(invalid),'badSym':bad_sym,'badRow':bad_row,'badDate':bad_dt,'sampleInvalid':invalid[:3],'sampleRaw':raw_results[:2]}),flush=True)
         return result,invalid
 
 
@@ -167,12 +178,16 @@ def refresh_daily(root,provider,now):
     if target<manifest['session']:raise ValueError('Cannot regress saved session')
     # Three completed sessions repair recent vendor corrections; backfill every missed session.
     days=[day for day in completed if day>manifest['session'] or day in completed[-3:]]
-    downloaded=[];rejected=[]
+    downloaded=[];rejected=[];incomplete=[]
+    min_expected=max(50,int(len(manifest['tickers'])*0.8))
     for day in days:
         bars,invalid=provider.day(day)
-        if not bars or len(bars)<max(50,int(len(manifest['tickers'])*0.8)):
-            raise ValueError(f'Incomplete market-wide daily response for {day}')
-        downloaded.append((day,bars));rejected.extend(invalid)
+        if not bars or len(bars)<min_expected:
+            incomplete.append(f'{day}({len(bars)}/{min_expected})')
+        else:
+            downloaded.append((day,bars));rejected.extend(invalid)
+    if incomplete:
+        raise ValueError(f"Incomplete market-wide daily response for {', '.join(incomplete)}")
     events=split_map(provider.splits(days[0],target))
     changed=set()
     for day,bars in downloaded:
