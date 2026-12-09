@@ -48,6 +48,20 @@ class Tests(unittest.TestCase):
         p.get=lambda *a,**k:{'adjusted':False,'results':[bar,{**bar,'T':'BadpA','c':0},{**bar,'T':'WRONG','t':1e100},{**bar,'T':None}]}
         rows,rejections=p.day('2026-10-08')
         self.assertEqual(list(rows),['BRK.B']);self.assertEqual(len(rejections),3)
+    def test_provider_accepts_ny_extended_close_across_utc_midnight(self):
+        p=c.Provider('fixture')
+        # 2026-12-07 20:00 EST == 2026-12-08 01:00 UTC (1796691600000); must match 2026-12-07 and reject on 2026-12-08.
+        est_bar={'T':'AAPL','o':350,'h':355,'l':348,'c':354,'v':1000,'t':1796691600000}
+        p.get=lambda *a,**k:{'adjusted':False,'results':[est_bar]}
+        rows_ok,rej_ok=p.day('2026-12-07')
+        rows_bad,rej_bad=p.day('2026-12-08')
+        self.assertEqual(list(rows_ok),['AAPL']);self.assertEqual(len(rej_ok),0)
+        self.assertEqual(list(rows_bad),[]);self.assertEqual(len(rej_bad),1)
+        # 2026-07-07 20:00 EDT == 2026-07-08 00:00 UTC; must match 2026-07-07 and reject on 2026-07-08.
+        edt_ts=int(datetime(2026,7,8,0,tzinfo=timezone.utc).timestamp()*1000)
+        p.get=lambda *a,**k:{'adjusted':False,'results':[{**est_bar,'t':edt_ts}]}
+        self.assertEqual(list(p.day('2026-07-07')[0]),['AAPL'])
+        self.assertEqual(list(p.day('2026-07-08')[0]),[])
     def test_packed_header_is_portable(self):
         import base64
         self.assertEqual(base64.b64decode(c.packed({'rows':[]})['data'])[9],255)
